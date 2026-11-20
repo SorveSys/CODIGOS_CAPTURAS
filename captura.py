@@ -1,8 +1,10 @@
 # Script de captura de dados de componentes de hardware
-import socket
+import json
 import os
+import socket
 import sys
 import time
+import urllib.request
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -16,6 +18,21 @@ load_dotenv()
 
 # Fuso horário dos registros (precisa do pacote tzdata instalado no container)
 FUSO = ZoneInfo(os.getenv("TZ", "America/Sao_Paulo"))
+
+# Configurações do Slack Webhook
+SLACK_WEBHOOK_URL = os.getenv(
+    "SLACK_WEBHOOK_URL",
+    "https://hooks.slack.com/services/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",
+)
+LEITURAS_SEGUIDAS_LIMITE = int(os.getenv("SLACK_LEITURAS_LIMITE", "3"))
+
+# Dicionário em memória para contar falhas consecutivas por métrica
+contadores_alerta = {
+    "Porcentagem de Uso (%)": 0,
+    "Uso da Memoria (%)": 0,
+    "Espaco em uso (%)": 0,
+    "Temperatura (Celsius)": 0,
+}
 
 # Conexão e cursor ficam em variáveis globais para poderem ser recriados
 conexao = None
@@ -117,8 +134,20 @@ def buscar_ip():
 
 
 def confirmar_servidor(ip):
-    # Verifica se o servidor existe no banco
-    sql = "SELECT id FROM servidor WHERE ip = %s"
+    # Busca o servidor e os dados da concessionária vinculada
+    sql = """
+        SELECT 
+            s.id,
+            s.tipo,
+            c.nome_praca,
+            c.rodovia,
+            c.km,
+            c.cidade,
+            c.uf
+        FROM servidor s
+        LEFT JOIN concessionaria c ON s.fk_concessionaria = c.id
+        WHERE s.ip = %s
+    """
     cursor.execute(sql, (ip,))
 
     resultados = cursor.fetchall()
@@ -130,7 +159,71 @@ def confirmar_servidor(ip):
         print("Mais de um servidor cadastrado com esse IP.")
         return None
 
-    return resultados[0][0]
+    row = resultados[0]
+    if row[2]:
+        km_formatado = f"{row[4]:.1f}" if isinstance(row[4], (int, float)) else str(row[4])
+        localizacao = f"{row[2]} — {row[3]}, km {km_formatado} ({row[5]}/{row[6]})"
+    else:
+        localizacao = "Concessionária não vinculada"
+
+    return {
+        "id": row[0],
+        "tipo": row[1],
+        "localizacao": localizacao,
+    }
+
+
+def enviar_slack(mensagem):
+    # Envia a notificação formatada para o webhook do Slack
+    if not SLACK_WEBHOOK_URL:
+        print("[AVISO] SLACK_WEBHOOK_URL não configurada.")
+        return
+
+    payload = {"text": mensagem}
+    req = urllib.request.Request(
+        SLACK_WEBHOOK_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as response:
+            print(f"[SLACK] Alerta enviado com sucesso! (Status {response.status})")
+    except Exception as e:
+        print(f"[SLACK] Erro ao enviar alerta: {e}")
+
+
+def verificar_alerta_recorrente(ip_servidor, info_servidor, tipo_metrica, valor, limite_critico):
+    # Monitora a recorrência e envia para o Slack apenas se persistir por LEITURAS_SEGUIDAS_LIMITE vezes
+    if tipo_metrica not in contadores_alerta:
+        return
+
+    if valor > limite_critico:
+        contadores_alerta[tipo_metrica] += 1
+        print(
+            f"[ALERTA] {tipo_metrica} acima do limite "
+            f"({contadores_alerta[tipo_metrica]}/{LEITURAS_SEGUIDAS_LIMITE})"
+        )
+
+        # Dispara exclusivamente quando atinge a quantidade estipulada de leituras consecutivas
+        if contadores_alerta[tipo_metrica] == LEITURAS_SEGUIDAS_LIMITE:
+            unidade = "°C" if "Celsius" in tipo_metrica or "Temperatura" in tipo_metrica else "%"
+            local_info = info_servidor.get("localizacao", "Não identificada") if info_servidor else "Não identificada"
+            tipo_srv = info_servidor.get("tipo", "Não especificado") if info_servidor else "Não especificado"
+
+            texto = (
+                f"🚨 *ALERTA CRÍTICO - SORVESYS*\n"
+                f"📍 *Localização:* {local_info}\n"
+                f"🖥️ *Servidor (IP):* {ip_servidor} (Tipo: {tipo_srv})\n"
+                f"📊 *Métrica:* {tipo_metrica}\n"
+                f"⚠️ *Valor Atual:* {valor}{unidade} (Limite Crítico: {limite_critico}{unidade})\n"
+                f"⏱️ *Status:* Persistente por {LEITURAS_SEGUIDAS_LIMITE} leituras seguidas."
+            )
+            enviar_slack(texto)
+    else:
+        # Se normalizou antes ou após bater a cota, reseta o contador
+        if contadores_alerta[tipo_metrica] > 0:
+            print(f"[OK] {tipo_metrica} normalizada. Contador zerado.")
+        contadores_alerta[tipo_metrica] = 0
 
 
 def capturar_temperatura():
@@ -223,7 +316,7 @@ def buscar_metrica(tipo_metrica, nome_componente):
     return resultado[0]
 
 
-def definir_limite(id_registro, tipo_metrica, valor):
+def definir_limite(id_registro, tipo_metrica, valor, ip_servidor=None, info_servidor=None):
     categoria = None
     descricao = None
 
@@ -235,6 +328,7 @@ def definir_limite(id_registro, tipo_metrica, valor):
         elif valor > 70:
             categoria = "Moderado"
             descricao = "Alerta: Uso da CPU Moderado"
+        verificar_alerta_recorrente(ip_servidor, info_servidor, tipo_metrica, valor, 85)
 
     # Alertas de uso da RAM
     elif tipo_metrica == "Uso da Memoria (%)":
@@ -244,6 +338,7 @@ def definir_limite(id_registro, tipo_metrica, valor):
         elif valor > 75:
             categoria = "Moderado"
             descricao = "Alerta: Uso da Memoria RAM Moderado"
+        verificar_alerta_recorrente(ip_servidor, info_servidor, tipo_metrica, valor, 90)
 
     # Alertas de espaço em uso no disco
     elif tipo_metrica == "Espaco em uso (%)":
@@ -253,6 +348,7 @@ def definir_limite(id_registro, tipo_metrica, valor):
         elif valor > 75:
             categoria = "Moderado"
             descricao = "Alerta: Uso do Disco Moderado"
+        verificar_alerta_recorrente(ip_servidor, info_servidor, tipo_metrica, valor, 90)
 
     # Alertas de espaço disponível no disco
     elif tipo_metrica == "Espaco disponivel (%)":
@@ -271,6 +367,7 @@ def definir_limite(id_registro, tipo_metrica, valor):
         elif valor > 70:
             categoria = "Moderado"
             descricao = "Alerta: Temperatura da CPU Moderado"
+        verificar_alerta_recorrente(ip_servidor, info_servidor, tipo_metrica, valor, 80)
 
     # Insere e exibe somente alertas moderados ou críticos
     if categoria is not None:
@@ -304,7 +401,7 @@ def garantir_configuracoes(id_servidor):
 
     conexao.commit()
 
-def inserir_dados(id_servidor, dados):
+def inserir_dados(info_servidor, ip_servidor, dados):
     (
         percentual_cpu,
         percentual_ram,
@@ -312,6 +409,8 @@ def inserir_dados(id_servidor, dados):
         disco_disponivel_percentual,
         cpu_temperatura,
     ) = dados
+
+    id_servidor = info_servidor["id"]
 
     # Um único horário (Brasília) para todos os registros deste ciclo
     dt_hora = agora()
@@ -332,7 +431,7 @@ def inserir_dados(id_servidor, dados):
             sql, (id_config, id_metrica, percentual_cpu, dt_hora)
         )
         id_registro = cursor.lastrowid
-        definir_limite(id_registro, tipo_metrica, percentual_cpu)
+        definir_limite(id_registro, tipo_metrica, percentual_cpu, ip_servidor, info_servidor)
 
     # Dados da RAM - uso percentual
     id_config = buscar_configuracao(id_servidor, "Memoria RAM")
@@ -344,7 +443,7 @@ def inserir_dados(id_servidor, dados):
             sql, (id_config, id_metrica, percentual_ram, dt_hora)
         )
         id_registro = cursor.lastrowid
-        definir_limite(id_registro, tipo_metrica, percentual_ram)
+        definir_limite(id_registro, tipo_metrica, percentual_ram, ip_servidor, info_servidor)
 
     # Dados do disco - espaço em uso
     id_config = buscar_configuracao(id_servidor, "Disco Rigido")
@@ -356,7 +455,7 @@ def inserir_dados(id_servidor, dados):
             sql, (id_config, id_metrica, disco_uso_percentual, dt_hora)
         )
         id_registro = cursor.lastrowid
-        definir_limite(id_registro, tipo_metrica, disco_uso_percentual)
+        definir_limite(id_registro, tipo_metrica, disco_uso_percentual, ip_servidor, info_servidor)
 
     # Dados do disco - espaço disponível
     id_config = buscar_configuracao(id_servidor, "Disco Rigido")
@@ -369,7 +468,7 @@ def inserir_dados(id_servidor, dados):
             (id_config, id_metrica, disco_disponivel_percentual, dt_hora),
         )
         id_registro = cursor.lastrowid
-        definir_limite(id_registro, tipo_metrica, disco_disponivel_percentual)
+        definir_limite(id_registro, tipo_metrica, disco_disponivel_percentual, ip_servidor, info_servidor)
 
     # Temperatura: insere somente se houver leitura disponível
     if cpu_temperatura is not None:
@@ -382,7 +481,7 @@ def inserir_dados(id_servidor, dados):
                 sql, (id_config, id_metrica, cpu_temperatura, dt_hora)
             )
             id_registro = cursor.lastrowid
-            definir_limite(id_registro, tipo_metrica, cpu_temperatura)
+            definir_limite(id_registro, tipo_metrica, cpu_temperatura, ip_servidor, info_servidor)
 
     # Confirma registros e alertas juntos
     conexao.commit()
@@ -401,15 +500,19 @@ try:
         print("Servidor não encontrado pelo I.P")
         sys.exit(1)
 
-    id_servidor = confirmar_servidor(ip)
+    info_servidor = confirmar_servidor(ip)
 
-    if id_servidor is None:
+    if info_servidor is None:
         print(f"Nenhum servidor encontrado no banco com o IP {ip}.")
         sys.exit(1)
 
+    id_servidor = info_servidor["id"]
     garantir_configuracoes(id_servidor)
     
-    print(f"IP da máquina: {ip} | ID do servidor: {id_servidor}")
+    print(
+        f"IP da máquina: {ip} | ID do servidor: {id_servidor} | "
+        f"Tipo: {info_servidor['tipo']} | Localização: {info_servidor['localizacao']}"
+    )
 
     while True:
         try:
@@ -417,7 +520,7 @@ try:
             garantir_conexao()
 
             dados = capturardados()
-            inserir_dados(id_servidor, dados)
+            inserir_dados(info_servidor, ip, dados)
             print("Dados gravados!")
 
         except Exception as erro:
