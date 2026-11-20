@@ -1,0 +1,15 @@
+# Variáveis de ambiente com credenciais sensíveis
+.env
+
+# Arquivos compilados e caches
+__pycache__/
+*.pyc
+*.class
+target/
+
+# Configurações de IDEs
+.idea/
+.vscode/
+
+# Logs
+*.log

@@ -20,10 +20,7 @@ load_dotenv()
 FUSO = ZoneInfo(os.getenv("TZ", "America/Sao_Paulo"))
 
 # Configurações do Slack Webhook
-SLACK_WEBHOOK_URL = os.getenv(
-    "SLACK_WEBHOOK_URL",
-    "https://hooks.slack.com/services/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",
-)
+SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_URL", "")
 LEITURAS_SEGUIDAS_LIMITE = int(os.getenv("SLACK_LEITURAS_LIMITE", "3"))
 
 # Dicionário em memória para contar falhas consecutivas por métrica

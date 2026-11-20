@@ -41,7 +41,7 @@ DB_USER="${DB_USER:-agente_pedagio}"
 DB_NAME="${DB_NAME:-sorvesys_db}"
 DB_PORT=3306
 TZ="${TZ:-America/Sao_Paulo}"
-SLACK_WEBHOOK_URL="${SLACK_WEBHOOK_URL:-https://hooks.slack.com/services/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}"
+SLACK_WEBHOOK_URL="${SLACK_WEBHOOK_URL:-}"
 
 falhar() {
     echo "[ERRO] $1"
