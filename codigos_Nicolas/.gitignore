@@ -1,0 +1,38 @@
+
+# Credenciais
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Ambientes virtuais
+.venv/
+venv/
+env/
+
+# Cache Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Arquivos de teste
+teste_*.py
+test_*.py
+resultado-*.json
+grafico_*.png
+ajustar_logo.py
+
+# Relatórios gerados
+*.pdf
+relatorios/
+
+# Arquivos temporários
+temp/
+tmp/
+*.log
+
+# Editores
+.vscode/
+.idea/
