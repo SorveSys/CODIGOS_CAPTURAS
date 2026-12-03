@@ -23,13 +23,15 @@
 #   DB_NAME       base de dados                 (padrão: sorvesys_db)
 #   HOST_IP       IP desta máquina cadastrado no site (padrão: detectado)
 #   TZ            fuso dos registros            (padrão: America/Sao_Paulo)
+#   SLACK_WEBHOOK_URL     URL do Webhook do Slack (se não vier, o script pergunta)
+#   SLACK_LEITURAS_LIMITE leituras críticas seguidas para alertar no Slack (padrão: 3)
 #   PULAR_GIT=1   não clona o GitHub; usa captura.py e coletor.jar que você já
 #                 copiou para /opt/sorvesys-captura (bom para testar antes de dar push)
 #
 # Exemplo:  sudo DB_HOST=10.0.1.25 ./script_coleta.sh
 # ==============================================================================
 
-REPO_CAPTURA="https://github.com/SorveSys/CODIGOS_SCRIPT.git"
+REPO_CAPTURA="https://github.com/SorveSys/CODIGOS_CAPTURAS.git"
 PASTA_CAPTURA="/opt/sorvesys-captura"
 PASTA_CONFIG="/etc/sorvesys"
 ARQUIVO_ENV="$PASTA_CONFIG/captura.env"
@@ -42,6 +44,7 @@ DB_NAME="${DB_NAME:-sorvesys_db}"
 DB_PORT=3306
 TZ="${TZ:-America/Sao_Paulo}"
 SLACK_WEBHOOK_URL="${SLACK_WEBHOOK_URL:-}"
+SLACK_LEITURAS_LIMITE="${SLACK_LEITURAS_LIMITE:-3}"
 
 falhar() {
     echo "[ERRO] $1"
@@ -77,6 +80,14 @@ if [ -z "${DB_PASSWORD:-}" ]; then
         echo ""
     fi
     [ -n "${DB_PASSWORD:-}" ] || falhar "Defina DB_PASSWORD (ex.: sudo DB_PASSWORD='...' ./script_coleta.sh)."
+fi
+
+# --- Webhook do Slack: variável de ambiente ou pergunta -------------------------
+if [ -z "${SLACK_WEBHOOK_URL:-}" ] && [ -t 0 ]; then
+    read -r -p "URL do Webhook do Slack (Enter para pular): " SLACK_WEBHOOK_URL
+fi
+if [ -z "${SLACK_WEBHOOK_URL:-}" ]; then
+    echo "   ⚠️  SLACK_WEBHOOK_URL não informada: alertas no Slack ficarão desativados."
 fi
 
 echo "🚀 [1/5] Instalando dependências base (git, docker)... (log: $LOG)"
@@ -148,6 +159,7 @@ DB_NAME=$DB_NAME
 HOST_IP=$HOST_IP
 TZ=$TZ
 SLACK_WEBHOOK_URL=$SLACK_WEBHOOK_URL
+SLACK_LEITURAS_LIMITE=$SLACK_LEITURAS_LIMITE
 PYTHONUNBUFFERED=1
 EOF
 chmod 600 "$ARQUIVO_ENV"
