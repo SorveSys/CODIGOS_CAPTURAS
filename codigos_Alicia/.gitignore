@@ -1,0 +1,30 @@
+# Credenciais e variáveis de ambiente
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Ambientes virtuais
+.venv/
+venv/
+env/
+
+# Cache Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Relatórios gerados (relatorio_raiox.py)
+*.pdf
+relatorios/
+
+# Arquivos temporários e logs
+temp/
+tmp/
+*.log
+
+# Editores
+.vscode/
+.idea/
