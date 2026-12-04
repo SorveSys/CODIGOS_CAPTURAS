@@ -121,7 +121,8 @@ echo "[3/6] Baixando código..."
 
 if [ -d "$PASTA_REPO/.git" ]; then
     echo "   Atualizando repositório existente..."
-    executar "Falha ao atualizar repositório." git -C "$PASTA_REPO" pull --ff-only origin "$REPO_BRANCH"
+    executar "Falha ao buscar atualizações do repositório." git -C "$PASTA_REPO" fetch origin "$REPO_BRANCH"
+    executar "Falha ao atualizar repositório." git -C "$PASTA_REPO" reset --hard "origin/$REPO_BRANCH"
 else
     rm -rf "$PASTA_REPO"
     executar "Falha ao clonar repositório." git clone --branch "$REPO_BRANCH" --single-branch "$REPO" "$PASTA_REPO"
@@ -130,7 +131,7 @@ fi
 cd "$PASTA_REPO" || falhar "Diretório $PASTA_REPO não encontrado."
 
 for arquivo in \
-    ./codigos_Alicia/aly.Dockerfile \
+    ./codigos_Alicia/Aly.Dockerfile \
     ./codigos_Alicia/requirements.txt \
     ./codigos_Alicia/rede.jar \
     ./codigos_Alicia/relatorio_raiox.py
@@ -209,7 +210,7 @@ executar "Falha ao iniciar o container." \
     --log-opt max-size=10m \
     --log-opt max-file=3 \
     "$IMAGEM" \
-    java -jar /app/rede.jar
+    java --enable-native-access=ALL-UNNAMED -Djdbc.drivers=com.mysql.cj.jdbc.Driver -jar /app/rede.jar
 
 # ======================================================
 # INFORMAÇÕES DA INSTALAÇÃO
